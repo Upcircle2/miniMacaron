@@ -212,10 +212,9 @@ final class BalanceModel: ObservableObject {
     private func pushMenuTitle(force: Bool = false) {
         let now = Date()
         guard force || now.timeIntervalSince(lastMenuPush) >= menuMinInterval else { return }
+        lastMenuPush = now            // gate 통과 시점 기록(값 동일해도) → menuTitle 계산을 1.5초마다로 제한
         let t = menuTitle
-        guard menuBar.title != t else { return }
-        lastMenuPush = now
-        menuBar.title = t
+        if menuBar.title != t { menuBar.title = t }
     }
 
     /// GET → 디코드. 성공 시 연결상태만 (전이 시) 갱신하고 값 반환. 실패 시 nil.

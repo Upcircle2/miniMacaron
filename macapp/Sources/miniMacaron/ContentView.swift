@@ -7,8 +7,8 @@ enum SortMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// 표 한 행의 표시용 데이터 (해외/국내 공통).
-fileprivate struct RowItem: Identifiable {
+/// 표 한 행의 표시용 데이터 (해외/국내 공통). Equatable → 행이 안 바뀐 폴링엔 재렌더 skip.
+fileprivate struct RowItem: Identifiable, Equatable {
     let id: String
     let symbol: String
     let name: String
@@ -22,6 +22,9 @@ fileprivate struct RowItem: Identifiable {
     let dayRate: Double?   // 전일 종가 대비 등락률
     let stocksSymbol: String   // Apple 주식 앱 딥링크용 심볼
 }
+
+/// 표 컬럼 고정폭 (모드별). Equatable — 폭 안 바뀌면 행/표 재렌더 skip 판정에 사용.
+fileprivate struct Cols: Equatable { let sym, pl, rate, cur, avg, eval, pchs: CGFloat }
 
 struct ContentView: View {
     @EnvironmentObject var model: BalanceModel
@@ -42,9 +45,7 @@ struct ContentView: View {
         (model.market == .domestic || showKRW) ? 760 : 680
     }
 
-    /// 표 컬럼 고정폭 (모드별). Grid 자동열폭은 매 렌더마다 전 셀을 측정해 0.5초 폴링서
-    /// 무거움 → 폭을 박아 측정 비용 제거. ₩(큰 숫자)/$(작은 숫자) 두 세트, popoverWidth 안에 맞춤.
-    private struct Cols { let sym, pl, rate, cur, avg, eval, pchs: CGFloat }
+    /// 표 컬럼 고정폭 (모드별). ₩(큰 숫자)/$(작은 숫자) 두 세트, popoverWidth 안에 맞춤.
     private var cols: Cols {
         (model.market == .domestic || showKRW)
             ? Cols(sym: 128, pl: 92, rate: 60, cur: 84, avg: 84, eval: 94, pchs: 94)
@@ -143,7 +144,9 @@ struct ContentView: View {
     @ViewBuilder private var overseasTable: some View {
         if let snap = model.overseas {
             sortBar
-            tableView(valueLabel: showKRW ? "평가₩" : "평가$", rows: overseasRows(snap))
+            // 행/표를 Equatable 서브뷰로 → 표시값이 안 바뀐 행은 재레이아웃 skip (데이터는 0.5초 그대로).
+            HoldingsTable(rows: overseasRows(snap), valueLabel: showKRW ? "평가₩" : "평가$",
+                          cols: cols, onTap: openInStocks).equatable()
         } else {
             placeholder
         }
@@ -203,7 +206,8 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity, minHeight: 480)
             } else {
                 sortBar
-                tableView(valueLabel: "평가₩", rows: domesticRows(snap))
+                HoldingsTable(rows: domesticRows(snap), valueLabel: "평가₩",
+                              cols: cols, onTap: openInStocks).equatable()
             }
         } else {
             placeholder
@@ -271,72 +275,6 @@ struct ContentView: View {
         .font(.caption)
     }
 
-    // MARK: 표 (Grid — 컬럼이 내용 폭에 맞춰 정렬, 줄바꿈 없음)
-
-    private func tableView(valueLabel: String, rows: [RowItem]) -> some View {
-        ScrollView {
-            // LazyVStack: 보이는 행만 렌더. 각 셀 고정폭 → Grid 자동열폭 측정 비용 제거.
-            LazyVStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 12) {
-                    Text("종목").frame(width: cols.sym, alignment: .leading)
-                    Text("손익").frame(width: cols.pl, alignment: .trailing)
-                    Text("손익%").frame(width: cols.rate, alignment: .trailing)
-                    Text("현재").frame(width: cols.cur, alignment: .trailing)
-                    Text("매입단가").frame(width: cols.avg, alignment: .trailing)
-                    Text(valueLabel).frame(width: cols.eval, alignment: .trailing)
-                    Text(valueLabel.hasPrefix("평가₩") ? "매입₩" : "매입$")
-                        .frame(width: cols.pchs, alignment: .trailing)
-                }
-                .font(.caption2).foregroundStyle(.secondary)
-                .padding(.vertical, 5)
-
-                Divider()
-
-                ForEach(rows) { r in
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            HStack(spacing: 4) {
-                                Text(r.symbol)
-                                if let d = r.dayRate {
-                                    Text(String(format: "%+.2f%%", d))
-                                        .font(.caption2)
-                                        .foregroundStyle(d >= 0 ? .green : .red)
-                                }
-                            }
-                            Text(r.name)
-                                .font(.caption2).foregroundStyle(.secondary)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .frame(width: cols.sym, alignment: .leading)
-                        Text(r.pl).foregroundStyle(r.gain ? .green : .red).lineLimit(1)
-                            .frame(width: cols.pl, alignment: .trailing)
-                        Text(pct(r.rate)).foregroundStyle(r.gain ? .green : .red).lineLimit(1)
-                            .frame(width: cols.rate, alignment: .trailing)
-                        Text(r.cur).lineLimit(1).frame(width: cols.cur, alignment: .trailing)
-                        Text(r.avgPrice).lineLimit(1).frame(width: cols.avg, alignment: .trailing)
-                        Text(r.value).lineLimit(1).frame(width: cols.eval, alignment: .trailing)
-                        Text(r.pchsAmount).lineLimit(1).frame(width: cols.pchs, alignment: .trailing)
-                    }
-                    .font(.system(.body, design: .monospaced))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 4)
-                    .contentShape(Rectangle())
-                    .onTapGesture { openInStocks(r.stocksSymbol) }   // 클릭 → Apple 주식 앱
-
-                    if r.id != rows.last?.id { Divider() }
-                }
-            }
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .frame(height: 480)
-        .overlay(
-            RoundedRectangle(cornerRadius: 4)
-                .stroke(Color.primary.opacity(0.12), lineWidth: 1)
-        )
-    }
-
     // MARK: 기타
 
     private var placeholder: some View {
@@ -384,6 +322,97 @@ struct ContentView: View {
     }
     private func signedKRW(_ v: Double) -> String {
         (v < 0 ? "-₩" : "+₩") + won(abs(v))
+    }
+}
+
+/// 보유종목 표. View+Equatable → rows/valueLabel/cols 가 같으면 표 body·레이아웃을 통째 skip
+/// (정지 데이터·비-행 @Published 변화 시). 행은 각자 RowView 로 분리돼 장중엔 '값 바뀐 행'만 재레이아웃.
+/// 데이터 폴링은 0.5초 그대로 — view-layer equatability gate 일 뿐(throttle 아님).
+fileprivate struct HoldingsTable: View, Equatable {
+    let rows: [RowItem]
+    let valueLabel: String
+    let cols: Cols
+    let onTap: (String) -> Void
+
+    nonisolated static func == (l: HoldingsTable, r: HoldingsTable) -> Bool {
+        l.valueLabel == r.valueLabel && l.cols == r.cols && l.rows == r.rows
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 12) {
+                    Text("종목").frame(width: cols.sym, alignment: .leading)
+                    Text("손익").frame(width: cols.pl, alignment: .trailing)
+                    Text("손익%").frame(width: cols.rate, alignment: .trailing)
+                    Text("현재").frame(width: cols.cur, alignment: .trailing)
+                    Text("매입단가").frame(width: cols.avg, alignment: .trailing)
+                    Text(valueLabel).frame(width: cols.eval, alignment: .trailing)
+                    Text(valueLabel.hasPrefix("평가₩") ? "매입₩" : "매입$")
+                        .frame(width: cols.pchs, alignment: .trailing)
+                }
+                .font(.caption2).foregroundStyle(.secondary)
+                .padding(.vertical, 5)
+
+                Divider()
+
+                ForEach(rows) { r in
+                    RowView(r: r, cols: cols, onTap: onTap).equatable()  // 값 바뀐 행만 재레이아웃
+                    if r.id != rows.last?.id { Divider() }
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(height: 480)
+        .overlay(
+            RoundedRectangle(cornerRadius: 4)
+                .stroke(Color.primary.opacity(0.12), lineWidth: 1)
+        )
+    }
+}
+
+/// 표 한 행 — Equatable. r/cols 가 같으면 행 body·레이아웃 skip(장중 '안 변한 종목' 행).
+fileprivate struct RowView: View, Equatable {
+    let r: RowItem
+    let cols: Cols
+    let onTap: (String) -> Void
+
+    nonisolated static func == (l: RowView, r: RowView) -> Bool {
+        l.r == r.r && l.cols == r.cols
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Text(r.symbol)
+                    if let d = r.dayRate {
+                        Text(String(format: "%+.2f%%", d))
+                            .font(.caption2)
+                            .foregroundStyle(d >= 0 ? .green : .red)
+                    }
+                }
+                Text(r.name)
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(width: cols.sym, alignment: .leading)
+            Text(r.pl).foregroundStyle(r.gain ? .green : .red).lineLimit(1)
+                .frame(width: cols.pl, alignment: .trailing)
+            Text(String(format: "%+.2f%%", r.rate)).foregroundStyle(r.gain ? .green : .red).lineLimit(1)
+                .frame(width: cols.rate, alignment: .trailing)
+            Text(r.cur).lineLimit(1).frame(width: cols.cur, alignment: .trailing)
+            Text(r.avgPrice).lineLimit(1).frame(width: cols.avg, alignment: .trailing)
+            Text(r.value).lineLimit(1).frame(width: cols.eval, alignment: .trailing)
+            Text(r.pchsAmount).lineLimit(1).frame(width: cols.pchs, alignment: .trailing)
+        }
+        .font(.system(.body, design: .monospaced))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .onTapGesture { onTap(r.stocksSymbol) }   // 클릭 → Apple 주식 앱
     }
 }
 
@@ -448,7 +477,8 @@ extension View {
     /// 포인터가 손가락 등으로 바뀌지 않고 항상 화살표를 유지하도록 강제.
     func forceArrowCursor() -> some View {
         onContinuousHover { phase in
-            if case .active = phase { NSCursor.arrow.set() }
+            // 이미 화살표면 set() 생략 — 매 이동 샘플마다 호출하던 것 방지.
+            if case .active = phase, NSCursor.current != NSCursor.arrow { NSCursor.arrow.set() }
         }
     }
 }
