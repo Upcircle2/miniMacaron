@@ -1,4 +1,5 @@
 import SwiftUI
+import Observation
 
 enum Market: String, CaseIterable, Identifiable {
     case domestic = "국내"
@@ -6,48 +7,54 @@ enum Market: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// 지수 위젯 전용 스토어 — BalanceModel 에서 분리해 지수 변동(나스닥 선물은 밤에도 ~24h
-/// 움직임, 5초 주기)이 팝오버 전체가 아니라 지수 위젯(IndexStrip)만 재렌더하게 한다.
-/// (24/7 가동 시 야간 헛재렌더 누적 = 렉의 주원인 — 2026-06-10 sample 로 확인.)
+/// 지수 위젯 전용 스토어 — 지수 변동(나스닥 선물은 밤에도 ~24h, 5초 주기)이 팝오버 전체가
+/// 아니라 지수 위젯(IndexStrip)만 재렌더하게 분리. @Observable: SwiftUI 가 읽은 속성만 추적.
 @MainActor
-final class IndicesStore: ObservableObject {
-    @Published var overseas: [IndexQuote] = []
-    @Published var domestic: [IndexQuote] = []
+@Observable
+final class IndicesStore {
+    var overseas: [IndexQuote] = []
+    var domestic: [IndexQuote] = []
 }
 
-/// 메뉴바 라벨 전용 스토어 — 항상 화면에 떠있는 라벨이 장중 매 0.5초 재렌더되면 24/7
-/// 누적의 주원인이 된다. 라벨이 이 스토어만 구독하고, 모델은 title 을 ~1.5초로 throttle 해
-/// 푸시 → 메뉴바 렌더 빈도 3배↓ (데이터 폴링 0.5초는 그대로, 표는 열면 0.5초 그대로).
+/// 메뉴바 라벨 전용 스토어 — 항상 떠있는 라벨이 이 스토어의 title 만 구독, 모델이 ~1.5초로
+/// throttle 푸시 → 메뉴바 렌더 빈도↓.
 @MainActor
-final class MenuBarStore: ObservableObject {
-    @Published var title = "miniMacaron"
+@Observable
+final class MenuBarStore {
+    var title = "miniMacaron"
 }
 
 /// 백엔드(127.0.0.1:8000)를 폴링해 선택된 시장의 잔고를 보관.
+/// @Observable(ObservableObject 아님): ObservableObject→SwiftUI 브리지가 매 렌더마다
+/// Observation 추적을 새로 설치하고 안 풀어 누적되던 누수(ObservationRegistrar 수십만개,
+/// 6일 949MB — 2026-06-24 malloc_history 로 확인)를 제거. @Observable 은 객체당 레지스트라
+/// 1개를 재사용해 누적이 없다.
 @MainActor
-final class BalanceModel: ObservableObject {
-    @Published var market: Market = .overseas {
+@Observable
+final class BalanceModel {
+    var market: Market = .overseas {
         // 시장별 지수를 따로 캐시 → 토글 시 캐시된 값 즉시 표시(깜빡임 없음) + 백그라운드 갱신.
         didSet { pushMenuTitle(force: true); Task { await fetchOnce(); await fetchIndices() } }
     }
-    @Published var overseas: OverseasSnapshot?
-    @Published var domestic: DomesticSnapshot?
-    /// 지수 캐시 — 별도 ObservableObject (지수 변동이 BalanceModel 구독자를 안 깨움).
+    var overseas: OverseasSnapshot?
+    var domestic: DomesticSnapshot?
+    /// 지수 캐시 — 별도 스토어 (지수 변동이 BalanceModel 구독 뷰를 안 깨움).
     let indicesStore = IndicesStore()
-    /// 메뉴바 라벨 — 별도 스토어 + ~1.5초 throttle (24/7 항시 렌더 누적 완화).
+    /// 메뉴바 라벨 — 별도 스토어 + ~1.5초 throttle.
     let menuBar = MenuBarStore()
-    private var lastMenuPush = Date.distantPast
+    @ObservationIgnored private var lastMenuPush = Date.distantPast
     private let menuMinInterval: TimeInterval = 1.5
-    @Published var connected = true            // 연속 실패 누적 시에만 false
-    @Published var lastUpdate: Date?           // 잔고가 '실제로 바뀐' 마지막 시각
-    @Published private(set) var stale = false  // 신선도 경고(>90s) — 상태 변할 때만 갱신(재렌더 최소화)
-    private var dataAsOfRaw: Double?           // 서버 as_of: 매 폴링 갱신하되 @Published 아님(헛재렌더 방지)
-    @Published var setupComplete: Bool? = nil  // nil = 확인 중/백엔드 다운
-    @Published var showSetup = false            // 사용자가 직접 연 경우
+    var connected = true            // 연속 실패 누적 시에만 false
+    var lastUpdate: Date?           // 잔고가 '실제로 바뀐' 마지막 시각
+    private(set) var stale = false  // 신선도 경고(>90s) — 상태 변할 때만 갱신(재렌더 최소화)
+    // as_of 는 매 폴링 갱신하되 뷰 추적 제외(@ObservationIgnored) → 갱신해도 재렌더 안 함.
+    @ObservationIgnored private var dataAsOfRaw: Double?
+    var setupComplete: Bool? = nil  // nil = 확인 중/백엔드 다운
+    var showSetup = false            // 사용자가 직접 연 경우
 
     private let base = "http://127.0.0.1:8000"
-    private var started = false
-    private var failStreak = 0
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var failStreak = 0
 
     /// 폴링 전용 세션 — 캐시 비활성. (기본 shared 는 0.5초 폴링 응답을 전부 URLCache 에
     /// 기록해 24/7 디스크 쓰기(Cache.db-wal)가 끊이지 않음. localhost JSON 캐시는 무의미.)

@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct SetupView: View {
-    @EnvironmentObject var model: BalanceModel
+    @Environment(BalanceModel.self) private var model
     @State private var appKey = ""
     @State private var appSecret = ""
     @State private var htsId = ""
