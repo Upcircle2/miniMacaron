@@ -27,7 +27,7 @@ fileprivate struct RowItem: Identifiable, Equatable {
 fileprivate struct Cols: Equatable { let sym, pl, rate, cur, avg, eval, pchs: CGFloat }
 
 struct ContentView: View {
-    @EnvironmentObject var model: BalanceModel
+    @Environment(BalanceModel.self) private var model
     @State private var sortMode: SortMode = .eval
     @State private var sortDesc = true  // 내림차순 기본
     @State private var showKRW = false  // 해외 종목 값 표시 통화 (false=$, true=₩)
@@ -114,11 +114,8 @@ struct ContentView: View {
     }
 
     private var marketToggle: some View {
-        Picker("시장", selection: $model.market) {
-            ForEach(Market.allCases) { m in Text(m.rawValue).tag(m) }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
+        // @Bindable 서브뷰로 $model.market 바인딩 (@Observable 은 @Bindable 로 바인딩 생성).
+        MarketToggle(model: model)
     }
 
     // MARK: 해외
@@ -416,9 +413,21 @@ fileprivate struct RowView: View, Equatable {
     }
 }
 
-/// 지수 위젯 스트립 — IndicesStore 만 구독. 지수가 변해도 재렌더 범위가 이 뷰로 한정됨.
+/// 시장 토글 — @Bindable 로 $model.market 바인딩 (@Observable 모델용).
+fileprivate struct MarketToggle: View {
+    @Bindable var model: BalanceModel
+    var body: some View {
+        Picker("시장", selection: $model.market) {
+            ForEach(Market.allCases) { m in Text(m.rawValue).tag(m) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+    }
+}
+
+/// 지수 위젯 스트립 — IndicesStore(@Observable) 의 배열만 읽어 지수 변동 시 이 뷰만 재렌더.
 fileprivate struct IndexStrip: View {
-    @ObservedObject var store: IndicesStore
+    let store: IndicesStore
     let market: Market
     var body: some View {
         HStack(alignment: .top, spacing: 14) {

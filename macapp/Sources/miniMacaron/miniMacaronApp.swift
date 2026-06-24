@@ -9,7 +9,7 @@ struct MiniMacaronApp: App {
     var body: some Scene {
         MenuBarExtra {
             ContentView()
-                .environmentObject(model)
+                .environment(model)
                 .task { model.start() }
         } label: {
             // 별도 스토어만 구독 → 라벨이 ~1.5초(throttle)에만 재렌더 (24/7 누적 완화).
@@ -19,8 +19,8 @@ struct MiniMacaronApp: App {
     }
 }
 
-/// 메뉴바 라벨 — MenuBarStore 만 구독해 title 변경 시에만 재렌더.
+/// 메뉴바 라벨 — MenuBarStore(@Observable) 의 title 만 읽어 변경 시에만 재렌더.
 struct MenuBarLabel: View {
-    @ObservedObject var store: MenuBarStore
+    let store: MenuBarStore
     var body: some View { Text(store.title) }
 }
