@@ -126,6 +126,9 @@ def overseas_snapshot(svr: Literal["prod", "vps"] = "prod") -> dict:
 
     holdings = []
     for _, r in df1.iterrows():
+        # 전량 매도 종목은 보유·평가 0 으로도 목록에 남는다 → 제외 (당일 체결분은 qty 로 보존됨).
+        if _f(r["ccld_qty_smtl1"]) <= 0 and _f(r["frcr_evlu_amt2"]) <= 0:
+            continue
         holdings.append({
             "symbol": str(r["pdno"]),
             "name": str(r["prdt_name"]),
@@ -175,10 +178,14 @@ def domestic_snapshot(svr: Literal["prod", "vps"] = "prod") -> dict:
 
     holdings = []
     for _, r in df1.iterrows():
+        qty = _f(r.get("hldg_qty"))
+        # 매도 완료 종목은 보유수량 0 으로도 목록에 남는다 → 제외. 단 당일 매수분은 보존.
+        if qty <= 0 and _f(r.get("thdt_buyqty")) <= 0:
+            continue
         holdings.append({
             "symbol": str(r.get("pdno", "")),
             "name": str(r.get("prdt_name", "")),
-            "qty": _f(r.get("hldg_qty")),
+            "qty": qty,
             "avg": _f(r.get("pchs_avg_pric")),
             "cur": _f(r.get("prpr")),
             "eval_krw": _f(r.get("evlu_amt")),
